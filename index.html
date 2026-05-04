@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Wireworld</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Courier New', monospace;
+            color: #0ff;
+            text-shadow: 0 0 5px #0ff;
+            cursor: crosshair;
+        }
+        canvas { display: block; }
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(0,255,255,0.3);
+            backdrop-filter: blur(5px);
+            z-index: 100;
+            user-select: none;
+            width: 220px;
+        }
+        .controls h2 {
+            margin-bottom: 12px;
+            font-size: 16px;
+            color: #ff0;
+            text-shadow: 0 0 10px #ff0;
+        }
+        .tool-group {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+        .tool-btn {
+            flex: 1;
+            padding: 6px;
+            background: transparent;
+            border: 1px solid #0ff;
+            color: #0ff;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 10px;
+            transition: all 0.2s;
+        }
+        .tool-btn.active {
+            background: rgba(0,255,255,0.3);
+            box-shadow: 0 0 10px rgba(0,255,255,0.5);
+        }
+        .control-group {
+            margin-bottom: 10px;
+        }
+        .control-group label {
+            display: block;
+            font-size: 10px;
+            color: #f0f;
+            margin-bottom: 4px;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #0ff;
+        }
+        .value-display {
+            float: right;
+            color: #fff;
+            font-weight: bold;
+            font-size: 11px;
+        }
+        .buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        button {
+            flex: 1;
+            padding: 8px;
+            background: transparent;
+            border: 1px solid #0ff;
+            color: #0ff;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 11px;
+            transition: all 0.2s;
+        }
+        button:hover {
+            background: rgba(0,255,255,0.1);
+            box-shadow: 0 0 10px rgba(0,255,255,0.3);
+        }
+        .stats {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #0f0;
+            text-shadow: 0 0 8px #0f0;
+            font-size: 12px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(0,255,0,0.3);
+        }
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #888;
+            font-size: 12px;
+            text-align: center;
+            max-width: 500px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <div class="controls">
+        <h2>⚡ NEON WIREWORLD</h2>
+
+        <div class="tool-group">
+            <button class="tool-btn active" data-tool="wire">Wire</button>
+            <button class="tool-btn" data-tool="head">Electron Head</button>
+            <button class="tool-btn" data-tool="tail">Electron Tail</button>
+            <button class="tool-btn" data-tool="erase">Erase</button>
+        </div>
+
+        <div class="control-group">
+            <label>Brush Size <span class="value-display" id="brushVal">1</span></label>
+            <input type="range" id="brushSize" min="1" max="5" value="1">
+        </div>
+
+        <div class="control-group">
+            <label>Sim Speed <span class="value-display" id="speedVal">10</span></label>
+            <input type="range" id="simSpeed" min="1" max="60" value="10">
+        </div>
+
+        <div class="buttons">
+            <button id="runBtn">Run</button>
+            <button id="stepBtn">Step</button>
+        </div>
+
+        <div class="buttons">
+            <button id="clearBtn">Clear</button>
+            <button id="randomBtn">Random</button>
+        </div>
+    </div>
+
+    <div class="stats">
+        <div>Generation: <span id="gen">0</span></div>
+        <div>FPS: <span id="fps">60</span></div>
+    </div>
+
+    <div class="instructions">
+        Wireworld cellular automaton: draw wires, place electron heads/tails, watch signals propagate. Build logic gates, oscillators, computers. Select tool, draw on canvas, then Run.
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Controls
+        const toolBtns = document.querySelectorAll('.tool-btn');
+        const brushSlider = document.getElementById('brushSize');
+        const speedSlider = document.getElementById('simSpeed');
+        const runBtn = document.getElementById('runBtn');
+        const stepBtn = document.getElementById('stepBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const randomBtn = document.getElementById('randomBtn');
+
+        let width, height;
+        let cellSize = 8;
+        let cols, rows;
+        let grid = []; // 0: empty, 1: wire, 2: head, 3: tail
+        let running = false;
+        let generation = 0;
+        let lastTime = 0;
+        let frameCount = 0;
+        let lastFpsTime = 0;
+        let stepsPerFrame = 10;
+        let currentTool = 'wire'; // wire, head, tail, erase
+        let brushSize = 1;
+        let isDrawing = false;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            cols = Math.ceil(width / cellSize);
+            rows = Math.ceil(height / cellSize);
+            // Preserve existing grid if possible, else recreate
+            const newGrid = new Uint8Array(cols * rows);
+            if (grid.length > 0) {
+                // copy old into new
+                for (let y = 0; y < Math.min(rows, grid.rows); y++) {
+                    for (let x = 0; x < Math.min(cols, grid.cols); x++) {
+                        newGrid[y*cols + x] = grid[y*grid.cols + x];
+                    }
+                }
+            }
+            grid = { data: newGrid, cols, rows };
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        function idx(x, y) {
+            // Wrap toroidal
+            const wx = (x % cols + cols) % cols;
+            const wy = (y % rows + rows) % rows;
+            return wy * cols + wx;
+        }
+
+        function getCell(x, y) {
+            return grid.data[idx(x, y)];
+        }
+
+        function setCell(x, y, val) {
+            grid.data[idx(x, y)] = val;
+        }
+
+        function drawCell(x, y, val) {
+            const px = x * cellSize;
+            const py = y * cellSize;
+            switch (val) {
+                case 1: // wire
+                    ctx.fillStyle = '#444';
+                    ctx.fillRect(px, py, cellSize, cellSize);
+                    break;
+                case 2: // head
+                    ctx.fillStyle = '#0ff';
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = '#0ff';
+                    ctx.fillRect(px, py, cellSize, cellSize);
+                    ctx.shadowBlur = 0;
+                    break;
+                case 3: // tail
+                    ctx.fillStyle = '#f0f';
+                    ctx.shadowBlur = 6;
+                    ctx.shadowColor = '#f0f';
+                    ctx.fillRect(px, py, cellSize, cellSize);
+                    ctx.shadowBlur = 0;
+                    break;
+            }
+        }
+
+        function drawGrid() {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, width, height);
+            const data = grid.data;
+            for (let i = 0; i < data.length; i++) {
+                const val = data[i];
+                if (val !== 0) {
+                    const x = i % cols;
+                    const y = Math.floor(i / cols);
+                    drawCell(x, y, val);
+                }
+            }
+        }
+
+        function step() {
+            const newData = new Uint8Array(grid.data.length);
+            // Copy grid to newData initially
+            newData.set(grid.data);
+            const count = grid.data.length;
+            for (let i = 0; i < count; i++) {
+                const x = i % cols;
+                const y = Math.floor(i / cols);
+                const state = grid.data[i];
+                // Count electron heads in 8-neighborhood
+                let headCount = 0;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        if (dx === 0 && dy === 0) continue;
+                        const ni = idx(x+dx, y+dy);
+                        if (grid.data[ni] === 2) headCount++;
+                    }
+                }
+                if (state === 2) { // head -> tail
+                    newData[i] = 3;
+                } else if (state === 3) { // tail -> wire
+                    newData[i] = 1;
+                } else if (state === 1) { // wire -> head if 1 or 2 neighbors are heads
+                    if (headCount === 1 || headCount === 2) {
+                        newData[i] = 2;
+                    }
+                }
+                // else empty stays empty, wire stays wire if no head neighbor meets condition
+            }
+            grid.data = newData;
+            generation++;
+        }
+
+        function animate(timestamp) {
+            const delta = timestamp - lastTime || 16;
+            lastTime = timestamp;
+
+            frameCount++;
+            if (timestamp - lastFpsTime >= 1000) {
+                document.getElementById('fps').textContent = frameCount;
+                frameCount = 0;
+                lastFpsTime = timestamp;
+            }
+
+            if (running) {
+                // Perform multiple steps per frame based on speed slider
+                const steps = parseInt(speedSlider.value);
+                for (let i = 0; i < steps; i++) {
+                    step();
+                }
+                drawGrid();
+                document.getElementById('gen').textContent = generation;
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // Drawing interaction
+        function paintAt(e) {
+            const rect = canvas.getBoundingClientRect();
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+            const gx = Math.floor(cx / cellSize);
+            const gy = Math.floor(cy / cellSize);
+            const r = parseInt(brushSlider.value);
+            for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                    const x = gx + dx;
+                    const y = gy + dy;
+                    if (x >= 0 && x < cols && y >= 0 && y < rows) {
+                        let val;
+                        switch (currentTool) {
+                            case 'wire': val = 1; break;
+                            case 'head': val = 2; break;
+                            case 'tail': val = 3; break;
+                            case 'erase': val = 0; break;
+                        }
+                        setCell(x, y, val);
+                        drawCell(x, y, val);
+                    }
+                }
+            }
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            isDrawing = true;
+            paintAt(e);
+        });
+        canvas.addEventListener('mousemove', (e) => {
+            if (isDrawing) paintAt(e);
+        });
+        window.addEventListener('mouseup', () => { isDrawing = false; });
+
+        // Tool palette
+        toolBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                toolBtns.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentTool = btn.dataset.tool;
+            });
+        });
+
+        // UI displays
+        function updateDisplays() {
+            document.getElementById('brushVal').textContent = brushSlider.value;
+            document.getElementById('speedVal').textContent = speedSlider.value;
+        }
+
+        brushSlider.addEventListener('input', () => {
+            brushSize = parseInt(brushSlider.value);
+            updateDisplays();
+        });
+        speedSlider.addEventListener('input', () => {
+            stepsPerFrame = parseInt(speedSlider.value);
+            updateDisplays();
+        });
+
+        runBtn.addEventListener('click', () => {
+            running = !running;
+            runBtn.textContent = running ? "Pause" : "Run";
+            if (running) animate(0);
+        });
+
+        stepBtn.addEventListener('click', () => {
+            if (!running) {
+                step();
+                drawGrid();
+                document.getElementById('gen').textContent = generation;
+            }
+        });
+
+        clearBtn.addEventListener('click', () => {
+            grid.data.fill(0);
+            generation = 0;
+            drawGrid();
+            document.getElementById('gen').textContent = generation;
+        });
+
+        randomBtn.addEventListener('click', () => {
+            // Randomly populate with wires and some heads/tails
+            for (let i = 0; i < grid.data.length; i++) {
+                const r = Math.random();
+                if (r < 0.85) grid.data[i] = 0;
+                else if (r < 0.95) grid.data[i] = 1; // wire
+                else if (r < 0.98) grid.data[i] = 2; // head
+                else grid.data[i] = 3; // tail
+            }
+            generation = 0;
+            drawGrid();
+            document.getElementById('gen').textContent = generation;
+        });
+
+        updateDisplays();
+        drawGrid();
+        animate(0);
+    </script>
+</body>
+</html>
